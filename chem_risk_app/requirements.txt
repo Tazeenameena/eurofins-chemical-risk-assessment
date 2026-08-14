@@ -1,0 +1,21 @@
+# --- Web interface ---
+streamlit>=1.32.0
+
+# --- Document reading ---
+PyMuPDF>=1.24.0          # primary PDF reader (imports as `fitz`)
+pdfplumber>=0.11.0       # fallback PDF reader with table support
+python-docx>=1.1.0       # Word document reading & writing
+
+# --- AI / extraction ---
+langchain>=0.2.0
+langchain-openai>=0.1.0
+openai>=1.30.0
+
+# --- Data handling ---
+pandas>=2.2.0
+
+# --- Configuration ---
+python-dotenv>=1.0.0
+
+# --- Standard library extras used implicitly:
+#     sqlite3, json, io, re, pathlib, datetime  (no install needed)
