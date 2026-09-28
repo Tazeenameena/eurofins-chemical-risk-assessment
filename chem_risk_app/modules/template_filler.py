@@ -150,7 +150,7 @@ def _add_styled_heading(doc, text: str, level: int = 1) -> None:
 def _add_kv_table(doc, items: list[tuple[str, str]]) -> None:
     """Add a two-column key/value table to the document."""
     table = doc.add_table(rows=len(items), cols=2)
-    table.style = "Light Grid Accent 1"
+    table.style = "Table Grid"
     for row, (label, value) in zip(table.rows, items):
         row.cells[0].text = label
         row.cells[1].text = value or "Not specified in manufacturer document."
