@@ -27,6 +27,19 @@ from modules.extractor import extract_chemical_data, EXTRACTION_FIELDS
 from modules.risk_engine import generate_lab_risk_sections
 from modules.template_filler import fill_template, validate_template
 from modules.database import init_db, save_assessment, fetch_assessments, fetch_assessment_by_id
+from modules.eurofins_template import (
+    AREAS as RA_AREAS,
+    build_eurofins_data,
+    default_meta,
+    fill_eurofins_template,
+    is_eurofins_template,
+    load_builtin_template,
+    overall_rating,
+    pictograms_for,
+)
+
+BUILTIN_TEMPLATE_LABEL = "Eurofins Chemical Risk Assessment form (HSF25) — built-in"
+UPLOAD_TEMPLATE_LABEL = "Upload my own Word template"
 
 # --------------------------------------------------------------------------
 # Configuration
@@ -640,6 +653,122 @@ def render_sidebar() -> str:
 
     return page
 
+def render_eurofins_review() -> None:
+    """Editable view of every cell that goes into the Eurofins RA form."""
+    import pandas as pd
+
+    ra = dict(st.session_state.eurofins_ra)
+    st.caption(
+        "This is exactly what will be written into the Eurofins Chemical Risk Assessment form. "
+        "Check each value against the SDS and edit where needed."
+    )
+
+    def txt(key, label, height=None):
+        if height:
+            ra[key] = st.text_area(label, value=ra.get(key, ""), height=height, key=f"ra_{key}")
+        else:
+            ra[key] = st.text_input(label, value=ra.get(key, ""), key=f"ra_{key}")
+
+    st.markdown("**Product & location**")
+    c1, c2 = st.columns(2)
+    with c1:
+        txt("product_name", "Product Name")
+        txt("department", "Department")
+        txt("exposure_monitoring", "Is Exposure Monitoring Required")
+    with c2:
+        txt("cas_number", "CAS Number")
+        txt("location", "Location")
+        txt("first_aid_facilities", "First Aid")
+    txt("emergency_procedures", "Emergency Procedures", 80)
+    txt("ppe", "Personal Protective Equipment Used and/or Required (one line per paragraph)", 120)
+
+    st.markdown("**General information**")
+    c1, c2 = st.columns(2)
+    with c1:
+        txt("substance_type", "Substance Type")
+        txt("form", "Form")
+        txt("sds_reviewed", "SDS Received & Reviewed")
+    with c2:
+        txt("supplier", "Supplier")
+        txt("end_user", "End User")
+
+    st.markdown("**Details / Information – Chemical & Use**")
+    txt("use_description", "Use description")
+    txt("target_organ", "Target organ toxicity (leave blank if not applicable)")
+    txt("hazard_statements", "Hazard statements (one per line, e.g. H225: Highly flammable liquid and vapour)", 140)
+    pics = pictograms_for(ra.get("hazard_statements", ""))
+    st.caption("Hazard symbols that will be added: " + (", ".join(pics) if pics else "none"))
+    txt("precautionary_statements", "Precautionary statements (one per line, e.g. P210: Keep away from heat…)", 160)
+
+    st.markdown("**First Aid & Fire Fighting Measures**")
+    c1, c2 = st.columns(2)
+    with c1:
+        txt("first_aid_text", "First Aid", 260)
+    with c2:
+        txt("fire_fighting_text", "Fire Fighting", 260)
+
+    st.markdown("**Hazards associated with the chemical**")
+    txt("hazards_summary", "Hazards associated with the chemical", 80)
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        txt("routes_of_exposure", "Route of Exposure (one per line)", 110)
+    with c2:
+        txt("dustiness_volatility", "Dustiness or Volatility")
+        txt("users_exposed", "Users and others exposed")
+    with c3:
+        txt("duration_of_contact", "Duration of contact with Chemical", 110)
+
+    st.markdown("**Risk rating by area**")
+    st.caption(
+        "Severity: 1 Negligible · 2 Minor · 3 Moderate · 4 Major · 5 Extreme.  "
+        "Likelihood: 1 Rare · 2 Unlikely · 3 Possible · 4 Likely · 5 Almost certain.  "
+        "'Risk Rating (following improvements)' = residual severity × residual likelihood."
+    )
+    score_cfg = {
+        c: st.column_config.NumberColumn(c.replace("_", " ").capitalize(), min_value=1, max_value=5, step=1)
+        for c in ["severity", "likelihood", "residual_severity", "residual_likelihood"]
+    }
+    # The editor must always receive the same starting data; its edits are kept under its key.
+    if "ra_areas_base" not in st.session_state:
+        st.session_state["ra_areas_base"] = [dict(a) for a in ra["areas"]]
+    areas_df = st.data_editor(
+        pd.DataFrame(st.session_state["ra_areas_base"], columns=[
+            "area", "applicable", "measures", "severity", "likelihood",
+            "additional_measures", "residual_severity", "residual_likelihood",
+        ]),
+        key="ra_areas_editor",
+        hide_index=True,
+        disabled=["area"],
+        column_config={
+            "area": st.column_config.TextColumn("Area"),
+            "applicable": st.column_config.CheckboxColumn("Applicable"),
+            "measures": st.column_config.TextColumn("Protection and prevention measures", width="large"),
+            "additional_measures": st.column_config.TextColumn("Additional measures required"),
+            **score_cfg,
+        },
+    )
+    areas = []
+    for a in areas_df.to_dict("records"):
+        for k in ("severity", "likelihood", "residual_severity", "residual_likelihood"):
+            try:
+                a[k] = min(5, max(1, int(a[k])))
+            except (TypeError, ValueError):
+                a[k] = 1
+        a["applicable"] = bool(a["applicable"])
+        a["measures"] = "" if a["measures"] is None else str(a["measures"])
+        a["additional_measures"] = "" if a["additional_measures"] is None else str(a["additional_measures"])
+        areas.append(a)
+    ra["areas"] = areas
+
+    c1, c2 = st.columns(2)
+    with c1:
+        txt("assessor", "Risk Assessment carried out by (initials)")
+    with c2:
+        txt("assess_date", "Assessment date (dd/mm/yyyy)")
+
+    st.session_state.eurofins_ra = ra
+
+
 # --------------------------------------------------------------------------
 # Pages
 # --------------------------------------------------------------------------
@@ -659,6 +788,8 @@ def page_new_assessment() -> None:
         st.session_state.lab_sections = None
     if "generated_doc" not in st.session_state:
         st.session_state.generated_doc = None
+    if "eurofins_ra" not in st.session_state:
+        st.session_state.eurofins_ra = None
 
     st.markdown(
         """
@@ -699,20 +830,38 @@ def page_new_assessment() -> None:
     st.markdown('<div class="section-card">', unsafe_allow_html=True)
     render_step_header(
         2,
-        "Upload your Word risk assessment template",
-        "Use your laboratory's blank .docx template. Placeholder-based templates work best, while plain templates can still be handled via section detection.",
+        "Choose the risk assessment template",
+        "Use the built-in Eurofins Chemical Risk Assessment form, or upload your own .docx template.",
     )
-    template_file = st.file_uploader(
-        "Risk assessment template",
-        type=["docx"],
-        key="tmpl_uploader",
+    template_choice = st.radio(
+        "Template",
+        [BUILTIN_TEMPLATE_LABEL, UPLOAD_TEMPLATE_LABEL],
+        key="template_choice",
         label_visibility="collapsed",
     )
+    if template_choice == BUILTIN_TEMPLATE_LABEL:
+        st.session_state.template_bytes = load_builtin_template()
+        st.session_state.template_name = "Eurofins_HSF25_Chemical_Risk_Assessment.docx"
+    else:
+        template_file = st.file_uploader(
+            "Risk assessment template",
+            type=["docx"],
+            key="tmpl_uploader",
+            label_visibility="collapsed",
+        )
+        if template_file is not None:
+            st.session_state.template_bytes = template_file.getvalue()
+            st.session_state.template_name = template_file.name
+        elif st.session_state.template_name == "Eurofins_HSF25_Chemical_Risk_Assessment.docx":
+            st.session_state.template_bytes = None
+            st.session_state.template_name = None
     st.markdown("</div>", unsafe_allow_html=True)
 
-    if template_file is not None:
-        st.session_state.template_bytes = template_file.getvalue()
-        st.session_state.template_name = template_file.name
+    eurofins_mode = bool(st.session_state.template_bytes) and is_eurofins_template(
+        st.session_state.template_bytes
+    )
+    if eurofins_mode and template_choice == UPLOAD_TEMPLATE_LABEL:
+        st.info("Eurofins Chemical Risk Assessment form detected — it will be filled in cell by cell.")
 
     # ---- Step 3: Extract
     st.markdown('<div class="section-card">', unsafe_allow_html=True)
@@ -751,6 +900,22 @@ def page_new_assessment() -> None:
                     # Auto-build laboratory risk sections
                     st.session_state.lab_sections = generate_lab_risk_sections(extracted)
 
+                    # Reset review widgets so they show the new data
+                    for k in list(st.session_state.keys()):
+                        if k in ("sev_box", "lik_box") or (
+                            k != "lab_sections" and str(k).startswith(("ra_", "field_", "lab_"))
+                        ):
+                            del st.session_state[k]
+
+                    # Build every cell of the Eurofins form
+                    st.session_state.eurofins_ra = None
+                    if eurofins_mode:
+                        ra = build_eurofins_data(
+                            combined_text, extracted, st.session_state.lab_sections
+                        )
+                        ra.update(default_meta())
+                        st.session_state.eurofins_ra = ra
+
                     st.success(f"Extraction complete — {len(extracted)} fields processed.")
                 except Exception as e:
                     st.error(f"Extraction failed: {e}")
@@ -765,7 +930,24 @@ def page_new_assessment() -> None:
             "Verify every field against the source documentation and edit where needed. Missing information remains explicitly marked rather than invented.",
         )
 
-        tab_manuf, tab_lab = st.tabs(["📋 Extracted from documents", "🔬 Laboratory risk sections"])
+        if eurofins_mode and st.session_state.eurofins_ra is None:
+            with st.spinner("Preparing the Eurofins risk assessment form…"):
+                ra = build_eurofins_data(
+                    st.session_state.raw_text,
+                    st.session_state.extracted_data,
+                    st.session_state.lab_sections,
+                )
+                ra.update(default_meta())
+                st.session_state.eurofins_ra = ra
+
+        if eurofins_mode:
+            tab_form, tab_manuf, tab_lab = st.tabs(
+                ["📑 Eurofins RA form", "📋 Extracted from documents", "🔬 Laboratory risk sections"]
+            )
+            with tab_form:
+                render_eurofins_review()
+        else:
+            tab_manuf, tab_lab = st.tabs(["📋 Extracted from documents", "🔬 Laboratory risk sections"])
 
         with tab_manuf:
             updated = {}
@@ -893,8 +1075,16 @@ def page_new_assessment() -> None:
                         merged["assessment_date"] = datetime.now().strftime("%d %B %Y")
                         merged["assessment_id"] = f"CRA-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
 
-                        validation = validate_template(st.session_state.template_bytes)
-                        output_bytes = fill_template(st.session_state.template_bytes, merged)
+                        if eurofins_mode:
+                            ra = st.session_state.eurofins_ra
+                            validation = {"placeholders_found": -1}
+                            output_bytes = fill_eurofins_template(st.session_state.template_bytes, ra)
+                            merged["eurofins_form"] = ra
+                            merged["product_name"] = ra.get("product_name") or merged.get("product_name")
+                            merged["risk_rating"] = overall_rating(ra)
+                        else:
+                            validation = validate_template(st.session_state.template_bytes)
+                            output_bytes = fill_template(st.session_state.template_bytes, merged)
                         st.session_state.generated_doc = output_bytes
 
                         # Persist to database
@@ -916,11 +1106,18 @@ def page_new_assessment() -> None:
                         st.error(f"Document generation failed: {e}")
 
         if st.session_state.generated_doc:
-            product_safe = (
-                st.session_state.extracted_data.get("product_name", "assessment")
-                .replace(" ", "_").replace("/", "-")
-            )
-            filename = f"Risk_Assessment_{product_safe}_{datetime.now().strftime('%Y%m%d')}.docx"
+            if eurofins_mode and st.session_state.eurofins_ra:
+                ra = st.session_state.eurofins_ra
+                dept = (ra.get("department") or "Lab").split("-")[-1].strip()[:4] or "Lab"
+                name = ra.get("product_name") or "Chemical"
+                safe = "".join(c if c.isalnum() else "-" for c in f"{dept}-{name}").strip("-")
+                filename = f"RA-{safe}.docx"
+            else:
+                product_safe = (
+                    st.session_state.extracted_data.get("product_name", "assessment")
+                    .replace(" ", "_").replace("/", "-")
+                )
+                filename = f"Risk_Assessment_{product_safe}_{datetime.now().strftime('%Y%m%d')}.docx"
             st.download_button(
                 label="⬇ Download completed risk assessment (.docx)",
                 data=st.session_state.generated_doc,
