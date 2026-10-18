@@ -9,3 +9,10 @@ showErrorDetails = false    # don't show code tracebacks to customers
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+# The app is designed for a light background. Without this, browsers in
+# dark mode get white text on the app's light input boxes (invisible).
+base = "light"
+textColor = "#172033"
+primaryColor = "#2563EB"  # brand blue for focus outlines, checkboxes, links
