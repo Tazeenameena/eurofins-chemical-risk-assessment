@@ -1,5 +1,5 @@
 # --- Web interface ---
-streamlit>=1.32.0
+streamlit>=1.40.0          # 1.40+ needed for keyed containers (sign-in card)
 
 # --- Document reading ---
 PyMuPDF>=1.24.0          # primary PDF reader (imports as `fitz`)

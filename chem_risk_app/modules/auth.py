@@ -99,9 +99,9 @@ def _friendly_error(exc: Exception) -> str:
 
 def _login_form(client) -> None:
     with st.form("login_form"):
-        email = st.text_input("Email")
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Sign in", use_container_width=True)
+        email = st.text_input("Email", placeholder="you@laboratory.com")
+        password = st.text_input("Password", type="password", placeholder="Your password")
+        submitted = st.form_submit_button("Sign in")
     if submitted:
         if not email or not password:
             st.error("Enter your email and password.")
@@ -118,13 +118,13 @@ def _login_form(client) -> None:
 
 def _signup_form(client) -> None:
     with st.form("signup_form"):
-        email = st.text_input("Work email")
-        password = st.text_input(f"Password (at least {MIN_PASSWORD_LEN} characters)", type="password")
-        password2 = st.text_input("Repeat password", type="password")
+        email = st.text_input("Work email", placeholder="you@laboratory.com")
+        password = st.text_input("Password", type="password", placeholder=f"At least {MIN_PASSWORD_LEN} characters")
+        password2 = st.text_input("Confirm password", type="password", placeholder="Repeat your password")
         agree = st.checkbox(
-            "I understand AI output is a draft that must be reviewed by a competent person."
+            "I understand AI output is a draft that must be reviewed by a competent person"
         )
-        submitted = st.form_submit_button("Create account", use_container_width=True)
+        submitted = st.form_submit_button("Create free account")
     if submitted:
         email = (email or "").strip().lower()
         if not _EMAIL_RE.match(email):
@@ -155,8 +155,9 @@ def _reset_form(client) -> None:
     Requires the Supabase "Reset password" email template to include {{ .Token }}.
     """
     with st.form("reset_request_form"):
-        email = st.text_input("Email", key="reset_email")
-        sent = st.form_submit_button("1. Email me a reset code", use_container_width=True)
+        st.markdown('<div class="auth-hint">We\'ll email you a 6-digit code.</div>', unsafe_allow_html=True)
+        email = st.text_input("Email", key="reset_email", placeholder="you@laboratory.com")
+        sent = st.form_submit_button("Send code")
     if sent and email:
         try:
             client.auth.reset_password_for_email(email.strip().lower())
@@ -166,9 +167,9 @@ def _reset_form(client) -> None:
         st.success("If an account exists for that email, a 6-digit code is on its way.")
 
     with st.form("reset_confirm_form"):
-        code = st.text_input("Code from the email")
-        new_pw = st.text_input(f"New password (at least {MIN_PASSWORD_LEN} characters)", type="password")
-        done = st.form_submit_button("2. Set new password", use_container_width=True)
+        code = st.text_input("6-digit code", placeholder="123456", max_chars=8)
+        new_pw = st.text_input("New password", type="password", placeholder=f"At least {MIN_PASSWORD_LEN} characters")
+        done = st.form_submit_button("Set new password")
     if done:
         email = (st.session_state.get("reset_email") or "").strip().lower()
         if not email or not code or len(new_pw or "") < MIN_PASSWORD_LEN:
@@ -181,6 +182,111 @@ def _reset_form(client) -> None:
             st.rerun()
         except Exception:
             st.error("That code is wrong or has expired. Request a new one.")
+
+
+_AUTH_CSS = """
+<style>
+/* Two-column sign-in layout that reuses the app's design tokens */
+.auth-aside {
+    position:relative; overflow:hidden; height:100%;
+    padding:2.1rem 2rem; border-radius:20px; color:#fff;
+    background:
+        linear-gradient(125deg, rgba(255,255,255,.06), rgba(255,255,255,0)),
+        linear-gradient(140deg, #0B1F33 0%, #11395B 55%, #1D5E91 100%);
+    box-shadow:0 14px 40px rgba(11,31,51,.12);
+}
+.auth-aside:after {
+    content:""; position:absolute; width:300px; height:300px; border-radius:50%;
+    right:-120px; bottom:-140px; border:40px solid rgba(255,255,255,.06);
+}
+.auth-aside h2 {
+    color:#fff !important; font-size:1.65rem; line-height:1.2; font-weight:760;
+    letter-spacing:-.03em; margin:0 0 .7rem 0; padding:0;
+}
+.auth-aside p {color:#DCE9F6; font-size:.92rem; line-height:1.6; margin:0 0 1.3rem 0;}
+.auth-points {list-style:none; padding:0; margin:0 0 1.4rem 0;}
+.auth-points li {
+    display:flex; gap:.65rem; align-items:flex-start;
+    color:#EDF6FF; font-size:.9rem; line-height:1.45; margin:0 0 .75rem 0;
+}
+.auth-check {
+    flex:0 0 22px; height:22px; border-radius:7px; display:flex;
+    align-items:center; justify-content:center; font-size:.75rem; font-weight:800;
+    background:rgba(15,157,138,.22); color:#7FE3D3; border:1px solid rgba(127,227,211,.35);
+}
+.auth-foot {color:#BBD7F4; font-size:.75rem; position:relative; z-index:1;}
+
+/* The form card */
+.st-key-auth_card {
+    background:var(--surface); border:1px solid var(--line); border-radius:20px;
+    padding:1.8rem 1.8rem 1.4rem 1.8rem; box-shadow:0 10px 30px rgba(11,31,51,.06);
+}
+.auth-card-title {font-size:1.3rem; font-weight:750; color:var(--navy); letter-spacing:-.02em; margin:0;}
+.auth-card-sub {color:var(--muted); font-size:.86rem; margin:.25rem 0 1rem 0;}
+
+/* Tabs as a segmented control */
+.st-key-auth_card [role="tablist"] {
+    display:flex; gap:.25rem; background:var(--bg); padding:.3rem;
+    border-radius:12px; border:1px solid var(--line); box-shadow:none;
+}
+.st-key-auth_card [data-testid="stTab"] {
+    flex:1; justify-content:center; text-align:center; border-radius:9px;
+    padding:.5rem .4rem; margin:0; border:0; transition:background .15s ease;
+}
+.st-key-auth_card [data-testid="stTab"] p {color:var(--muted) !important; font-weight:650; font-size:.86rem;}
+.st-key-auth_card [data-testid="stTab"][aria-selected="true"] {
+    background:var(--surface); box-shadow:0 1px 4px rgba(11,31,51,.12);
+}
+.st-key-auth_card [data-testid="stTab"][aria-selected="true"] p {color:var(--navy) !important;}
+.st-key-auth_card .react-aria-SelectionIndicator {display:none !important;}
+
+/* Forms: no extra box, full-width brand button */
+.st-key-auth_card [data-testid="stForm"] {border:0; padding:.6rem 0 0 0;}
+.st-key-auth_card label p {font-size:.82rem; font-weight:650; color:var(--ink);}
+.st-key-auth_card [data-testid="stElementContainer"]:has([data-testid="stFormSubmitButton"]),
+.st-key-auth_card [data-testid="stFormSubmitButton"] {width:100% !important;}
+.st-key-auth_card [data-testid="stCheckbox"] label p {font-weight:400; color:var(--muted); font-size:.8rem;}
+.stFormSubmitButton > button {
+    width:100%; border-radius:10px !important; min-height:2.75rem; font-weight:700 !important;
+    border:0 !important; color:#fff !important;
+    background:linear-gradient(135deg, #174B73, #2563EB) !important;
+    box-shadow:0 5px 14px rgba(37,99,235,.14); transition:all .15s ease;
+}
+.stFormSubmitButton > button:hover {transform:translateY(-1px); box-shadow:0 8px 20px rgba(37,99,235,.2);}
+.auth-hint {color:var(--muted); font-size:.78rem; margin:.2rem 0 .6rem 0;}
+.auth-legal {color:var(--muted); font-size:.74rem; text-align:center; margin-top:.8rem;}
+
+@media (max-width: 760px) {
+    .auth-aside {padding:1.5rem 1.3rem;}
+    .auth-aside h2 {font-size:1.35rem;}
+    .st-key-auth_card {padding:1.3rem 1.1rem 1rem 1.1rem;}
+}
+</style>
+"""
+
+_AUTH_ASIDE = """
+<div class="auth-aside">
+    <div class="eyebrow">Clinical Laboratory Safety · AI Assisted</div>
+    <h2>Chemical risk assessments in minutes, not hours.</h2>
+    <p>Turn manufacturer SDS and IFU documents into a structured, editable laboratory
+    risk assessment, with professional review kept at the centre.</p>
+    <ul class="auth-points">
+        <li><span class="auth-check">✓</span>AI extraction of hazards, PPE, storage, spill and first-aid data</li>
+        <li><span class="auth-check">✓</span>Fills your laboratory's Word template, ready to edit</li>
+        <li><span class="auth-check">✓</span>Private, secure history of every assessment you create</li>
+    </ul>
+    <div class="hero-badges">
+        <span class="hero-badge">ISO 15189 workflows</span>
+        <span class="hero-badge">COSHH support</span>
+        <span class="hero-badge">GHS / CLP</span>
+    </div>
+</div>
+"""
+
+
+def needs_login() -> bool:
+    """True when sign-in is required and nobody is signed in yet."""
+    return auth_enabled() and not _ensure_fresh_session()
 
 
 def require_login() -> Optional[dict]:
@@ -197,14 +303,27 @@ def require_login() -> Optional[dict]:
         return current_user()
 
     client = get_client()
-    _, mid, _ = st.columns([1, 1.4, 1])
-    with mid:
-        st.markdown("### Sign in to continue")
-        tab_in, tab_up, tab_reset = st.tabs(["Sign in", "Create account", "Forgot password"])
-        with tab_in:
-            _login_form(client)
-        with tab_up:
-            _signup_form(client)
-        with tab_reset:
-            _reset_form(client)
+    st.markdown(_AUTH_CSS, unsafe_allow_html=True)
+    left, right = st.columns([1.05, 1], gap="large")
+    with left:
+        st.markdown(_AUTH_ASIDE, unsafe_allow_html=True)
+    with right:
+        with st.container(key="auth_card"):
+            st.markdown(
+                '<div class="auth-card-title">Welcome</div>'
+                '<div class="auth-card-sub">Sign in or create an account to start your free trial.</div>',
+                unsafe_allow_html=True,
+            )
+            tab_in, tab_up, tab_reset = st.tabs(["Sign in", "Create account", "Reset password"])
+            with tab_in:
+                _login_form(client)
+            with tab_up:
+                _signup_form(client)
+            with tab_reset:
+                _reset_form(client)
+            st.markdown(
+                '<div class="auth-legal">Documentation support only. AI output must be reviewed '
+                'by a competent person before use.</div>',
+                unsafe_allow_html=True,
+            )
     st.stop()

@@ -538,8 +538,8 @@ def inject_css() -> None:
 # UI helpers
 # --------------------------------------------------------------------------
 
-def render_header() -> None:
-    """Render the SaaS header and hero."""
+def render_header(show_hero: bool = True) -> None:
+    """Render the SaaS header and (optionally) the hero."""
     llm_ready = bool(os.getenv("OPENAI_API_KEY"))
     status_text = "AI engine connected" if llm_ready else "Rule-based mode"
     st.markdown(
@@ -554,7 +554,13 @@ def render_header() -> None:
             </div>
             <div class="status-chip"><span class="status-dot"></span>{status_text}</div>
         </div>
-
+        """,
+        unsafe_allow_html=True,
+    )
+    if not show_hero:
+        return
+    st.markdown(
+        f"""
         <div class="hero">
             <div class="eyebrow">Clinical Laboratory Safety · AI Assisted</div>
             <h1>Build chemical risk assessments faster, with evidence kept in view.</h1>
@@ -1233,7 +1239,7 @@ def page_settings() -> None:
 # --------------------------------------------------------------------------
 def main() -> None:
     inject_css()
-    render_header()
+    render_header(show_hero=not auth.needs_login())
     auth.require_login()  # stops here until the visitor signs in (production only)
     render_disclaimer()
 
