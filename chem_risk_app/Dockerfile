@@ -18,18 +18,21 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --upgrade pip \
  && pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
+# Copy application code, then run as a non-root user
 COPY . .
+RUN useradd --create-home appuser && mkdir -p data outputs && chown -R appuser /app
+USER appuser
 
 # Streamlit configuration
-ENV STREAMLIT_SERVER_PORT=8501 \
+ENV PORT=8080 \
     STREAMLIT_SERVER_ADDRESS=0.0.0.0 \
     STREAMLIT_SERVER_HEADLESS=true \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 
-EXPOSE 8501
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-    CMD curl -fsS http://localhost:8501/_stcore/health || exit 1
+    CMD curl -fsS http://localhost:${PORT}/_stcore/health || exit 1
 
-CMD ["streamlit", "run", "app.py"]
+# Cloud Run sets $PORT; default 8080 locally.
+CMD streamlit run app_health_saas.py --server.port=${PORT}
