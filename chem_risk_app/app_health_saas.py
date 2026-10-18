@@ -415,6 +415,15 @@ def inject_css() -> None:
             border-radius:9px !important;
             border-color:#D9E2EC !important;
             background:#FCFDFE !important;
+            color:var(--ink) !important;
+            -webkit-text-fill-color:var(--ink) !important;
+            caret-color:var(--ink) !important;
+        }
+
+        .stTextInput input::placeholder,
+        .stTextArea textarea::placeholder {
+            color:#98A2B3 !important;
+            -webkit-text-fill-color:#98A2B3 !important;
         }
 
         [data-testid="stTabs"] button {
