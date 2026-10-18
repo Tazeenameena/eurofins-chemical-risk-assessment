@@ -1,0 +1,11 @@
+[server]
+headless = true
+maxUploadSize = 25          # MB per uploaded file
+enableXsrfProtection = true
+
+[client]
+toolbarMode = "minimal"     # hide developer menu from customers
+showErrorDetails = false    # don't show code tracebacks to customers
+
+[browser]
+gatherUsageStats = false

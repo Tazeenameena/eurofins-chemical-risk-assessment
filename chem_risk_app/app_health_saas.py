@@ -26,7 +26,8 @@ from modules.document_reader import read_document
 from modules.extractor import extract_chemical_data, EXTRACTION_FIELDS
 from modules.risk_engine import generate_lab_risk_sections
 from modules.template_filler import fill_template, validate_template
-from modules.database import init_db, save_assessment, fetch_assessments, fetch_assessment_by_id
+from modules import auth
+from modules.storage import Store
 from modules.eurofins_template import (
     AREAS as RA_AREAS,
     build_eurofins_data,
@@ -59,8 +60,10 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Initialise the SQLite database on first run
-init_db(DB_PATH)
+
+def get_store() -> Store:
+    """Per-session storage (Supabase in production, SQLite locally)."""
+    return Store(DB_PATH)
 
 
 # --------------------------------------------------------------------------
@@ -645,6 +648,15 @@ def render_sidebar() -> str:
             "Supports ISO 15189, COSHH, UKAS / INAB and CLP / GHS documentation workflows."
         )
 
+        user = auth.current_user()
+        if user:
+            st.markdown('<div class="side-section">Account</div>', unsafe_allow_html=True)
+            st.caption(user["email"])
+            if st.button("Sign out", use_container_width=True):
+                auth.logout()
+                st.rerun()
+            return page
+
         st.markdown('<div class="side-section">System status</div>', unsafe_allow_html=True)
         if os.getenv("OPENAI_API_KEY"):
             st.markdown('<div class="api-ok">● AI extraction connected</div>', unsafe_allow_html=True)
@@ -882,6 +894,11 @@ def page_new_assessment() -> None:
     if extract_btn:
         if not manufacturer_files:
             st.error("Please upload at least one manufacturer document (SDS / IFU).")
+        elif not get_store().use_extraction():
+            st.error(
+                "You've used all your free assessments. Contact us to upgrade to the Pro plan "
+                "and keep generating risk assessments."
+            )
         else:
             with st.spinner("Reading documents and extracting chemical safety data…"):
                 try:
@@ -1088,8 +1105,7 @@ def page_new_assessment() -> None:
                         st.session_state.generated_doc = output_bytes
 
                         # Persist to database
-                        save_assessment(
-                            DB_PATH,
+                        get_store().save(
                             product_name=merged.get("product_name", "Unnamed product"),
                             manufacturer=merged.get("manufacturer", "Unknown"),
                             risk_rating=merged.get("risk_rating", "N/A"),
@@ -1132,9 +1148,9 @@ def page_history() -> None:
     """Display previously generated assessments stored in SQLite."""
     st.markdown('<div class="section-card">', unsafe_allow_html=True)
     st.markdown("### Assessment history")
-    st.caption("All previously generated risk assessments are listed below.")
+    st.caption("Your previously generated risk assessments are listed below.")
 
-    rows = fetch_assessments(DB_PATH)
+    rows = get_store().list()
     if not rows:
         st.info("No assessments stored yet. Generate one from the *New assessment* page.")
         st.markdown("</div>", unsafe_allow_html=True)
@@ -1154,9 +1170,9 @@ def page_history() -> None:
         format_func=lambda x: f"#{x} — {next(r[1] for r in rows if r[0] == x)}",
     )
     if selected:
-        record = fetch_assessment_by_id(DB_PATH, selected)
+        record = get_store().get(selected)
         if record:
-            data = json.loads(record[4])
+            data = json.loads(record[5])
             st.json(data)
     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -1166,19 +1182,26 @@ def page_settings() -> None:
     st.markdown('<div class="section-card">', unsafe_allow_html=True)
     st.markdown("### Settings & information")
 
-    st.markdown("**LLM configuration**")
-    key_set = bool(os.getenv("OPENAI_API_KEY"))
-    if key_set:
-        st.success("✅ OPENAI_API_KEY is configured in `.env`.")
+    user = auth.current_user()
+    if user:
+        st.markdown("**Your account**")
+        st.text(f"Signed in as: {user['email']}")
+        prof = get_store().profile() or {}
+        if prof.get("plan") == "pro":
+            st.success("Plan: Pro — unlimited assessments")
+        else:
+            used, limit = prof.get("extractions_used", 0), prof.get("free_limit", 0)
+            st.info(f"Plan: Free trial — {max(limit - used, 0)} of {limit} free assessments left")
     else:
-        st.warning(
-            "⚠ `OPENAI_API_KEY` is not configured. The application will fall back to "
-            "rule-based regex extraction, which is less accurate. Configure your API key "
-            "in the `.env` file to enable full AI extraction."
-        )
-
-    model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    st.text(f"Current model: {model_name}")
+        st.markdown("**LLM configuration**")
+        if os.getenv("OPENAI_API_KEY"):
+            st.success("✅ OPENAI_API_KEY is configured in `.env`.")
+        else:
+            st.warning(
+                "⚠ `OPENAI_API_KEY` is not configured. The application will fall back to "
+                "rule-based regex extraction, which is less accurate."
+            )
+        st.text(f"Current model: {os.getenv('OPENAI_MODEL', 'gpt-4o-mini')}")
 
     st.markdown("---")
     st.markdown("**About this tool**")
@@ -1211,6 +1234,7 @@ def page_settings() -> None:
 def main() -> None:
     inject_css()
     render_header()
+    auth.require_login()  # stops here until the visitor signs in (production only)
     render_disclaimer()
 
     page = render_sidebar()

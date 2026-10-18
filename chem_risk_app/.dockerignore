@@ -1,0 +1,15 @@
+# Secrets
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Runtime data (never commit customer data)
+data/*.db*
+outputs/
+.git
+.streamlit/secrets.toml
