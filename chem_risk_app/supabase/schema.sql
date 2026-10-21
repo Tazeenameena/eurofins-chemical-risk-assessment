@@ -107,3 +107,17 @@ $$;
 
 revoke all on function public.use_extraction() from public, anon;
 grant execute on function public.use_extraction() to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 4. Stripe subscriptions
+-- The same statements live in supabase/stripe.sql (for existing projects).
+-- Written only by the stripe-webhook Edge Function, never by users.
+-- ---------------------------------------------------------------------
+alter table public.profiles
+    add column if not exists stripe_customer_id     text,
+    add column if not exists stripe_subscription_id text,
+    add column if not exists subscription_status    text;
+
+create unique index if not exists ux_profiles_stripe_customer
+    on public.profiles (stripe_customer_id)
+    where stripe_customer_id is not null;

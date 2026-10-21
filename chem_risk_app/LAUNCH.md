@@ -138,9 +138,75 @@ To update the live app later, run the same `gcloud run deploy` command again.
 - [ ] A Privacy Policy and Terms of Service page (needed later for the Play Store and payments too)
 - [ ] OpenAI usage limit set at <https://platform.openai.com/settings/organization/limits> so a spike can't run up a large bill
 - [ ] Google Cloud budget alert set (Billing → Budgets & alerts)
+- [ ] Stripe subscription tested end to end in Test mode, then switched to Live (Step 6)
+
+## Step 6 — Subscriptions with Stripe (you)
+
+How it works: **Upgrade to Pro** in the app opens a Stripe Payment Link
+(Stripe's own checkout page — the app never sees card details). When the
+payment succeeds, Stripe notifies the `stripe-webhook` function in Supabase,
+which sets that user's `plan` to `pro`. If they cancel or stop paying, it sets
+it back to `free`. Users manage their subscription in Stripe's customer portal.
+
+Do everything in Stripe's **Test mode** first (toggle at the top of the
+Stripe dashboard), then repeat the Stripe parts in Live mode.
+Stripe's menu names change from time to time — look for the closest match.
+
+1. **Database** — Supabase → SQL Editor → New query → paste
+   [`supabase/stripe.sql`](supabase/stripe.sql) → **Run**.
+2. **Product** — Stripe → **Product catalogue → Add product**:
+   name `Pro plan`, **Recurring** price (e.g. £X per month).
+3. **Payment Link** — Stripe → **Payment Links → New**, pick the Pro price.
+   Under **After payment**, choose **Don't show confirmation page → redirect
+   to your website** and enter your app's address. Create it and copy the link
+   (`https://buy.stripe.com/...`) — this is `STRIPE_PAYMENT_LINK`.
+4. **Customer portal** — Stripe → **Settings → Billing → Customer portal**:
+   turn it on, allow *cancel subscription*, *update payment method* and
+   *invoice history*, then copy the **login link**
+   (`https://billing.stripe.com/p/login/...`) — this is `STRIPE_PORTAL_URL`.
+5. **Webhook function** — Supabase → **Edge Functions → Deploy a new function
+   → Via editor**. Name it exactly `stripe-webhook`, replace the sample code
+   with [`supabase/functions/stripe-webhook/index.ts`](supabase/functions/stripe-webhook/index.ts)
+   and deploy. Then open the function's settings and turn **Verify JWT** /
+   **Enforce JWT verification** **OFF** (Stripe can't log in; every message is
+   checked with Stripe's signature instead).
+   *(With the Supabase CLI instead: `supabase functions deploy stripe-webhook --no-verify-jwt --project-ref YOUR-PROJECT-REF`.)*
+6. **Tell Stripe where to send events** — Stripe → **Developers → Webhooks →
+   Add endpoint / destination**:
+   - URL: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/stripe-webhook`
+   - Events: `checkout.session.completed`, `customer.subscription.updated`,
+     `customer.subscription.deleted`
+
+   Save, then copy the **Signing secret** (`whsec_...`).
+7. **Function secrets** — Supabase → **Edge Functions → Secrets**, add:
+   - `STRIPE_SECRET_KEY` — Stripe → Developers → API keys → **Secret key**
+   - `STRIPE_WEBHOOK_SECRET` — the `whsec_...` from step 6
+8. **App settings** — add to the app's secrets (Streamlit **Secrets**, or
+   Cloud Run environment variables):
+   ```toml
+   STRIPE_PAYMENT_LINK = "https://buy.stripe.com/..."
+   STRIPE_PORTAL_URL = "https://billing.stripe.com/p/login/..."
+   ```
+9. **Test** (Test mode) with a free account:
+   - Settings & info → **Upgrade to Pro** → pay with card `4242 4242 4242 4242`,
+     any future date, any CVC.
+   - Back in the app, refresh **Settings & info** → it should say **Plan: Pro**.
+     (Supabase → Table Editor → profiles also shows `plan = pro` and the Stripe ids.)
+   - **Manage subscription** → cancel. Stripe cancels at the end of the paid
+     period by default; to test straight away, cancel the subscription
+     *immediately* in the Stripe dashboard → the plan returns to **Free**.
+   - If nothing changes: Stripe → Developers → Webhooks → your endpoint shows
+     each delivery and its response; Supabase → Edge Functions →
+     stripe-webhook → **Logs** shows errors.
+10. **Go live** — switch Stripe to Live mode and repeat steps 2–4 and 6–8 with
+    the live price, links, keys and signing secret (test and live are separate).
+
+Ask your accountant whether you need to charge VAT; Stripe Tax can add it
+automatically if so.
+
+---
 
 ## Next (after launch)
 
-- **Online payments:** Stripe doesn't support sellers in Pakistan; Lemon Squeezy
-  does. A Lemon Squeezy webhook can set `plan = 'pro'` automatically.
+- **Online payments:** done with Stripe (Step 6). Later: annual pricing, team plans, or a free trial period on the Payment Link.
 - **Play Store:** wrap the live site as an Android app (Trusted Web Activity).

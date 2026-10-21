@@ -96,14 +96,15 @@ class Store:
 
     # ------------------------------------------------------- free-trial usage
     def profile(self) -> Optional[dict]:
-        """{'plan', 'extractions_used', 'free_limit'} or None in local mode."""
+        """The user's profile row (plan, extractions_used, free_limit, subscription_status, ...)
+        or None in local mode."""
         if not self.remote:
             return None
         user = auth.current_user()
         res = (
             auth.get_client()
             .table("profiles")
-            .select("plan, extractions_used, free_limit")
+            .select("*")  # works before and after supabase/stripe.sql has been run
             .eq("id", user["id"])
             .limit(1)
             .execute()

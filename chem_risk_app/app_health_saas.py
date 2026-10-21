@@ -25,6 +25,7 @@ from dotenv import load_dotenv
 from modules.document_reader import read_document
 from modules.extractor import extract_chemical_data, EXTRACTION_FIELDS
 from modules.llm import AIError, ai_configured, model_name
+from modules import billing
 from modules.risk_engine import generate_lab_risk_sections
 from modules.template_filler import fill_template, validate_template
 from modules import auth
@@ -673,6 +674,26 @@ def render_step_header(step: int, title: str, description: str) -> None:
     )
 
 
+TRIAL_USED_UP_MSG = "You've used all your free assessments."
+
+
+class TrialUsedUp(Exception):
+    """The free trial ran out (checked again after the AI finished)."""
+
+
+def render_trial_used_up() -> None:
+    """Free trial finished: explain and offer the upgrade."""
+    url = billing.checkout_url(auth.current_user())
+    if url:
+        st.error(f"{TRIAL_USED_UP_MSG} Upgrade to Pro for unlimited risk assessments.")
+        st.link_button("⭐ Upgrade to Pro", url, type="primary")
+    else:
+        st.error(
+            f"{TRIAL_USED_UP_MSG} Contact us to upgrade to the Pro plan "
+            "and keep generating risk assessments."
+        )
+
+
 def render_sidebar() -> str:
     """Render sidebar navigation and return the selected page."""
     with st.sidebar:
@@ -970,10 +991,7 @@ def page_new_assessment() -> None:
                 "The app owner needs to add OPENAI_API_KEY to the app's secrets."
             )
         elif trial_used_up:
-            st.error(
-                "You've used all your free assessments. Contact us to upgrade to the Pro plan "
-                "and keep generating risk assessments."
-            )
+            render_trial_used_up()
         else:
             with st.spinner("Reading documents and extracting chemical safety data with AI…"):
                 try:
@@ -996,10 +1014,7 @@ def page_new_assessment() -> None:
 
                     # Count the assessment only once the AI has succeeded
                     if not store.use_extraction():
-                        raise AIError(
-                            "You've used all your free assessments. Contact us to upgrade to the "
-                            "Pro plan and keep generating risk assessments."
-                        )
+                        raise TrialUsedUp()
 
                     # Reset review widgets so they show the new data
                     for k in list(st.session_state.keys()):
@@ -1015,6 +1030,8 @@ def page_new_assessment() -> None:
                     st.session_state.generated_doc = None
 
                     st.success(f"Extraction complete — {len(extracted)} fields processed.")
+                except TrialUsedUp:
+                    render_trial_used_up()
                 except Exception as e:
                     st.error(f"Extraction failed: {e}")
     st.markdown("</div>", unsafe_allow_html=True)
@@ -1273,9 +1290,25 @@ def page_settings() -> None:
         prof = get_store().profile() or {}
         if prof.get("plan") == "pro":
             st.success("Plan: Pro — unlimited assessments")
+            if prof.get("subscription_status") == "past_due":
+                st.warning(
+                    "Your last payment didn't go through. Stripe will try again — please update "
+                    "your card under *Manage subscription* to keep Pro."
+                )
+            portal = billing.portal_url(user)
+            if portal and prof.get("stripe_customer_id"):
+                st.link_button("Manage subscription", portal)
+                st.caption("Change your card, download invoices or cancel. Opens Stripe's secure page.")
         else:
             used, limit = prof.get("extractions_used", 0), prof.get("free_limit", 0)
             st.info(f"Plan: Free trial — {max(limit - used, 0)} of {limit} free assessments left")
+            url = billing.checkout_url(user)
+            if url:
+                st.link_button("⭐ Upgrade to Pro", url, type="primary")
+                st.caption(
+                    "Unlimited risk assessments. Payment is handled securely by Stripe — "
+                    "your plan updates within a minute of paying (refresh this page)."
+                )
     else:
         st.markdown("**LLM configuration**")
         if ai_configured():
