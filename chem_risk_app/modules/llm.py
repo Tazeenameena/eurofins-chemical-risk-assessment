@@ -53,8 +53,12 @@ def _friendly(exc: Exception) -> str:
     low = msg.lower()
     if "invalid_api_key" in low or "incorrect api key" in low or "401" in low:
         return "The OpenAI API key was rejected. Check OPENAI_API_KEY in the app's secrets."
-    if "insufficient_quota" in low or "exceeded your current quota" in low or "billing" in low:
-        return "The OpenAI account has no credit left or has hit its spending limit. Add credit at platform.openai.com → Billing."
+    if "spend_limit_exceeded" in low:
+        return ("This month's AI spending limit has been reached. The app owner can raise it at "
+                "platform.openai.com → Settings → Limits; otherwise it resets next month.")
+    if ("insufficient_quota" in low or "credit_balance_exhausted" in low
+            or "exceeded your current quota" in low or "billing" in low):
+        return "The OpenAI account has no credit left. The app owner can add credit at platform.openai.com → Settings → Billing."
     if "model_not_found" in low or "does not exist" in low or "do not have access" in low:
         return f"The model '{model_name()}' is not available on this OpenAI account. Change OPENAI_MODEL in the app's secrets."
     if "rate limit" in low or "429" in low:
