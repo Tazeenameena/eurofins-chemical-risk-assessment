@@ -1334,7 +1334,7 @@ def main() -> None:
         """
         <div class="app-footer">
             <span>Eurofins Lab AI · Chemical Risk Assessment · Documentation support only · Professional review required</span>
-            <span class="app-credit"><span class="mark"></span>Crafted by <b>Tazeen Ameena</b> &amp; <b>Shehz</b></span>
+            <span class="app-credit"><span class="mark"></span>Created by <b>Tazeen Ameena</b> &amp; <b>Shehz</b></span>
         </div>
         """,
         unsafe_allow_html=True,
