@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 # Local modules
 from modules.document_reader import read_document
 from modules.extractor import extract_chemical_data, EXTRACTION_FIELDS
+from modules.llm import AIError, ai_configured, model_name
 from modules.risk_engine import generate_lab_risk_sections
 from modules.template_filler import fill_template, validate_template
 from modules import auth
@@ -172,6 +173,16 @@ def inject_css() -> None:
             font-size:.78rem;
             font-weight:650;
             white-space:nowrap;
+        }
+
+        .status-chip.off {
+            background:#FDECEE;
+            color:#A42E3A;
+            border-color:#F5C6CB;
+        }
+
+        .status-chip.off .status-dot {
+            background:var(--danger);
         }
 
         .status-dot {
@@ -549,8 +560,9 @@ def inject_css() -> None:
 
 def render_header(show_hero: bool = True) -> None:
     """Render the SaaS header and (optionally) the hero."""
-    llm_ready = bool(os.getenv("OPENAI_API_KEY"))
-    status_text = "AI engine connected" if llm_ready else "Rule-based mode"
+    llm_ready = ai_configured()
+    status_text = "AI engine connected" if llm_ready else "AI engine not connected"
+    chip_cls = "" if llm_ready else " off"
     st.markdown(
         f"""
         <div class="saas-topbar">
@@ -561,7 +573,7 @@ def render_header(show_hero: bool = True) -> None:
                     <div class="brand-subtitle">Chemical safety intelligence for laboratories</div>
                 </div>
             </div>
-            <div class="status-chip"><span class="status-dot"></span>{status_text}</div>
+            <div class="status-chip{chip_cls}"><span class="status-dot"></span>{status_text}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -673,7 +685,7 @@ def render_sidebar() -> str:
             return page
 
         st.markdown('<div class="side-section">System status</div>', unsafe_allow_html=True)
-        if os.getenv("OPENAI_API_KEY"):
+        if ai_configured():
             st.markdown('<div class="api-ok">● AI extraction connected</div>', unsafe_allow_html=True)
         else:
             st.markdown('<div class="api-off">● AI key not configured</div>', unsafe_allow_html=True)
@@ -907,15 +919,26 @@ def page_new_assessment() -> None:
         )
 
     if extract_btn:
+        store = get_store()
+        prof = store.profile() if auth.current_user() else None
+        trial_used_up = bool(
+            prof and prof.get("plan") != "pro"
+            and prof.get("extractions_used", 0) >= prof.get("free_limit", 0)
+        )
         if not manufacturer_files:
             st.error("Please upload at least one manufacturer document (SDS / IFU).")
-        elif not get_store().use_extraction():
+        elif not ai_configured():
+            st.error(
+                "The AI engine is not connected, so documents can't be processed. "
+                "The app owner needs to add OPENAI_API_KEY to the app's secrets."
+            )
+        elif trial_used_up:
             st.error(
                 "You've used all your free assessments. Contact us to upgrade to the Pro plan "
                 "and keep generating risk assessments."
             )
         else:
-            with st.spinner("Reading documents and extracting chemical safety data…"):
+            with st.spinner("Reading documents and extracting chemical safety data with AI…"):
                 try:
                     # Concatenate text from all uploaded documents
                     combined_text_parts = []
@@ -923,14 +946,23 @@ def page_new_assessment() -> None:
                         text = read_document(f.getvalue(), f.name)
                         combined_text_parts.append(f"\n\n=== {f.name} ===\n\n{text}")
                     combined_text = "\n".join(combined_text_parts)
-                    st.session_state.raw_text = combined_text
 
                     # Run AI extraction
                     extracted = extract_chemical_data(combined_text)
-                    st.session_state.extracted_data = extracted
+                    lab_sections = generate_lab_risk_sections(extracted)
 
-                    # Auto-build laboratory risk sections
-                    st.session_state.lab_sections = generate_lab_risk_sections(extracted)
+                    # Build every cell of the Eurofins form
+                    ra = None
+                    if eurofins_mode:
+                        ra = build_eurofins_data(combined_text, extracted, lab_sections)
+                        ra.update(default_meta())
+
+                    # Count the assessment only once the AI has succeeded
+                    if not store.use_extraction():
+                        raise AIError(
+                            "You've used all your free assessments. Contact us to upgrade to the "
+                            "Pro plan and keep generating risk assessments."
+                        )
 
                     # Reset review widgets so they show the new data
                     for k in list(st.session_state.keys()):
@@ -939,14 +971,11 @@ def page_new_assessment() -> None:
                         ):
                             del st.session_state[k]
 
-                    # Build every cell of the Eurofins form
-                    st.session_state.eurofins_ra = None
-                    if eurofins_mode:
-                        ra = build_eurofins_data(
-                            combined_text, extracted, st.session_state.lab_sections
-                        )
-                        ra.update(default_meta())
-                        st.session_state.eurofins_ra = ra
+                    st.session_state.raw_text = combined_text
+                    st.session_state.extracted_data = extracted
+                    st.session_state.lab_sections = lab_sections
+                    st.session_state.eurofins_ra = ra
+                    st.session_state.generated_doc = None
 
                     st.success(f"Extraction complete — {len(extracted)} fields processed.")
                 except Exception as e:
@@ -963,16 +992,19 @@ def page_new_assessment() -> None:
         )
 
         if eurofins_mode and st.session_state.eurofins_ra is None:
-            with st.spinner("Preparing the Eurofins risk assessment form…"):
-                ra = build_eurofins_data(
-                    st.session_state.raw_text,
-                    st.session_state.extracted_data,
-                    st.session_state.lab_sections,
-                )
-                ra.update(default_meta())
-                st.session_state.eurofins_ra = ra
+            with st.spinner("Preparing the Eurofins risk assessment form with AI…"):
+                try:
+                    ra = build_eurofins_data(
+                        st.session_state.raw_text,
+                        st.session_state.extracted_data,
+                        st.session_state.lab_sections,
+                    )
+                    ra.update(default_meta())
+                    st.session_state.eurofins_ra = ra
+                except AIError as e:
+                    st.error(f"Could not prepare the Eurofins form: {e}")
 
-        if eurofins_mode:
+        if eurofins_mode and st.session_state.eurofins_ra:
             tab_form, tab_manuf, tab_lab = st.tabs(
                 ["📑 Eurofins RA form", "📋 Extracted from documents", "🔬 Laboratory risk sections"]
             )
@@ -1209,14 +1241,14 @@ def page_settings() -> None:
             st.info(f"Plan: Free trial — {max(limit - used, 0)} of {limit} free assessments left")
     else:
         st.markdown("**LLM configuration**")
-        if os.getenv("OPENAI_API_KEY"):
-            st.success("✅ OPENAI_API_KEY is configured in `.env`.")
+        if ai_configured():
+            st.success("✅ OPENAI_API_KEY is configured.")
         else:
-            st.warning(
-                "⚠ `OPENAI_API_KEY` is not configured. The application will fall back to "
-                "rule-based regex extraction, which is less accurate."
+            st.error(
+                "❌ `OPENAI_API_KEY` is not configured. Documents can't be processed until "
+                "an OpenAI API key is added to the app's secrets."
             )
-        st.text(f"Current model: {os.getenv('OPENAI_MODEL', 'gpt-4o-mini')}")
+        st.text(f"Current model: {model_name()}")
 
     st.markdown("---")
     st.markdown("**About this tool**")
