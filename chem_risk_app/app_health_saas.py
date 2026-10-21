@@ -535,11 +535,47 @@ def inject_css() -> None:
 
         /* ---------- Footer ---------- */
         .app-footer {
+            display:flex;
+            align-items:center;
+            justify-content:space-between;
+            flex-wrap:wrap;
+            gap:.5rem 1.5rem;
             color:#8492A3;
             font-size:.74rem;
-            text-align:center;
-            padding:1.3rem 0 .3rem;
+            padding:1.1rem 0 .3rem;
             margin-top:1.5rem;
+            border-top:1px solid var(--line);
+        }
+
+        .app-credit {
+            display:inline-flex;
+            align-items:center;
+            gap:.4rem;
+            color:#A3AEBB;
+            font-size:.7rem;
+            letter-spacing:.02em;
+            white-space:nowrap;
+            transition:color .2s ease;
+        }
+
+        .app-credit .mark {
+            width:5px;
+            height:5px;
+            border-radius:1px;
+            transform:rotate(45deg);
+            background:linear-gradient(145deg, var(--teal), var(--blue));
+            opacity:.6;
+        }
+
+        .app-credit b {
+            font-weight:650;
+            color:#8492A3;
+            transition:color .2s ease;
+        }
+
+        .app-credit:hover,
+        .app-credit:hover b {
+            color:var(--navy);
         }
 
         /* ---------- Responsive ---------- */
@@ -548,6 +584,7 @@ def inject_css() -> None:
             .hero h1 {font-size:1.55rem;}
             .progress-strip {grid-template-columns:1fr 1fr;}
             .status-chip {display:none;}
+            .app-footer {justify-content:center; text-align:center;}
         }
         </style>
         """,
@@ -1294,7 +1331,12 @@ def main() -> None:
         page_settings()
 
     st.markdown(
-        '<div class="app-footer">Eurofins Lab AI · Chemical Risk Assessment · Documentation support only · Professional review required</div>',
+        """
+        <div class="app-footer">
+            <span>Eurofins Lab AI · Chemical Risk Assessment · Documentation support only · Professional review required</span>
+            <span class="app-credit"><span class="mark"></span>Crafted by <b>Tazeen Ameena</b> &amp; <b>Shehz</b></span>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 
