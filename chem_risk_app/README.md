@@ -32,7 +32,9 @@ chem_risk_app/
 ├── modules/
 │   ├── __init__.py
 │   ├── document_reader.py       # PDF / DOCX text extraction
-│   ├── extractor.py             # AI + regex chemical-data extraction
+│   ├── extractor.py             # AI chemical-data extraction
+│   ├── llm.py                   # OpenAI calls (model, retries, error messages)
+│   ├── eurofins_template.py     # Fills the Eurofins HSF25 form cell by cell
 │   ├── risk_engine.py           # Laboratory risk section builder
 │   ├── template_filler.py       # Word placeholder replacement & appendix
 │   └── database.py              # SQLite history layer
@@ -53,7 +55,7 @@ chem_risk_app/
 ### 1. Prerequisites
 
 - Python **3.10+**
-- An OpenAI API key (optional — the app falls back to regex extraction if not provided, but LLM extraction is strongly recommended for accuracy)
+- An OpenAI API key (required — documents are processed by the AI; without a key the app shows an error instead of producing a draft). Set `OPENAI_MODEL` to choose the model (default `gpt-4o-mini`).
 
 ### 2. Clone and install
 
@@ -108,7 +110,7 @@ The combined text is sent to the LLM with a strict prompt that:
 - Uses only information present in the source text
 - Writes `"Not specified in manufacturer document."` for any missing field — **never invents information**
 
-If no API key is configured, a conservative regex extractor walks the standard 16-section SDS format (REACH Annex II / ISO 11014).
+There is no non-AI fallback: if the API key is missing, out of credit, or the model is unavailable, the app shows the reason and does not count the assessment against the user's free trial.
 
 ### 3. Laboratory risk sections
 The risk engine derives:
@@ -169,7 +171,7 @@ This application is a **documentation support tool**. It does not:
 
 All generated documents must be reviewed, edited where necessary, and formally approved by a competent person (laboratory manager, quality manager, health and safety officer) before being placed in the laboratory QMS.
 
-The regex / heuristic risk-score components use a conservative 5×5 matrix common in laboratory practice but are not a regulatory classification — they exist only to suggest starting values for human review.
+The heuristic risk-score components use a conservative 5×5 matrix common in laboratory practice but are not a regulatory classification — they exist only to suggest starting values for human review.
 
 ---
 

@@ -13,7 +13,7 @@ Public API
 ----------
     EUROFINS_TEMPLATE_PATH          built-in copy of the form
     is_eurofins_template(bytes)     True if an uploaded .docx is this form
-    build_eurofins_data(...)        AI (or rule-based) data for every cell
+    build_eurofins_data(...)        AI-written data for every cell
     fill_eurofins_template(bytes, ra) -> bytes of the completed .docx
     pictograms_for(h_codes)         GHS pictogram codes for a list of H-codes
 """
@@ -23,7 +23,6 @@ from __future__ import annotations
 import copy
 import io
 import json
-import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +35,7 @@ from docx.shared import Emu
 from docx.text.paragraph import Paragraph
 
 from .extractor import NOT_FOUND_SENTINEL
+from .llm import ask_json
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 EUROFINS_TEMPLATE_PATH = ASSETS_DIR / "eurofins_RA_template.docx"
@@ -141,8 +141,11 @@ def _empty_area(name: str) -> Dict:
     }
 
 
-def _fallback_data(text: str, ex: Dict[str, str], lab: Dict[str, str]) -> Dict:
-    """Rule-based mapping when no AI key is configured."""
+def _base_data(text: str, ex: Dict[str, str], lab: Dict[str, str]) -> Dict:
+    """Starting values taken from the extracted fields; the AI answer replaces them.
+
+    Only used to fill a cell if the AI leaves that key out of its reply.
+    """
     h_text = _clean(ex.get("h_statements"))
     n = _h_numbers(h_text)
     cas = re.search(r"CAS[\s\-]*(?:No\.?|Number|RN)?\s*[:.]?\s*(\d{2,7}-\d{2}-\d)", text or "", re.I)
@@ -256,29 +259,8 @@ Manufacturer document text:
 """
 
 
-def _call_llm(prompt: str) -> str | None:
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        return None
-    from langchain_openai import ChatOpenAI
-    from langchain_core.messages import HumanMessage, SystemMessage
-
-    llm = ChatOpenAI(
-        model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        temperature=0,
-        api_key=api_key,
-        timeout=120,
-        model_kwargs={"response_format": {"type": "json_object"}},
-    )
-    resp = llm.invoke([
-        SystemMessage(content="You complete laboratory chemical risk assessment forms. Return valid JSON only."),
-        HumanMessage(content=prompt),
-    ])
-    return resp.content if hasattr(resp, "content") else str(resp)
-
-
 def _normalise(ai: Dict, base: Dict) -> Dict:
-    """Merge AI output over the rule-based base; make every value editable text."""
+    """Merge the AI output over the starting values; make every value editable text."""
     out = dict(base)
     for k in base:
         if k == "areas" or k not in ai:
@@ -309,20 +291,19 @@ def _normalise(ai: Dict, base: Dict) -> Dict:
 
 def build_eurofins_data(document_text: str, extracted: Dict[str, str],
                         lab_sections: Dict[str, str] | None = None) -> Dict:
-    """Return the data for every cell of the Eurofins form (AI first, rules as fallback)."""
-    base = _fallback_data(document_text, extracted or {}, lab_sections or {})
-    try:
-        raw = _call_llm(_PROMPT.format(
+    """Return the data for every cell of the Eurofins form, written by the AI.
+
+    Raises AIError if the AI is not configured or the request fails.
+    """
+    base = _base_data(document_text, extracted or {}, lab_sections or {})
+    ai = ask_json(
+        "You complete laboratory chemical risk assessment forms. Return valid JSON only.",
+        _PROMPT.format(
             extracted=json.dumps(extracted or {}, ensure_ascii=False, indent=1),
-            text=(document_text or "")[:30000],
-        ))
-        if raw:
-            raw = raw.strip()
-            raw = raw[raw.find("{"): raw.rfind("}") + 1]
-            return _normalise(json.loads(raw), base)
-    except Exception as exc:
-        print(f"[eurofins_template] AI form build failed, using rule-based data: {exc}")
-    return base
+            text=(document_text or "")[:40000],
+        ),
+    )
+    return _normalise(ai, base)
 
 
 def default_meta() -> Dict[str, str]:
