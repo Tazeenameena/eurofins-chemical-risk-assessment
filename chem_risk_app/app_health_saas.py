@@ -40,6 +40,8 @@ from modules.eurofins_template import (
     pictograms_for,
 )
 
+APP_NAME = "ChemRiskAssess AI"
+
 BUILTIN_TEMPLATE_LABEL = "Eurofins Chemical Risk Assessment form (HSF25) — built-in"
 UPLOAD_TEMPLATE_LABEL = "Upload my own Word template"
 
@@ -55,7 +57,7 @@ OUTPUT_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "assessments.db"
 
 st.set_page_config(
-    page_title="EUROFINS LAB | AI Chemical Risk Assessment",
+    page_title=f"{APP_NAME} | Chemical Risk Assessment",
     page_icon="⚕️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -606,7 +608,7 @@ def render_header(show_hero: bool = True) -> None:
             <div class="brand-lockup">
                 <div class="brand-mark">✚</div>
                 <div>
-                    <div class="brand-title">Eurofins Lab AI</div>
+                    <div class="brand-title">{APP_NAME}</div>
                     <div class="brand-subtitle">Chemical safety intelligence for laboratories</div>
                 </div>
             </div>
@@ -677,9 +679,9 @@ def render_sidebar() -> str:
     """Render sidebar navigation and return the selected page."""
     with st.sidebar:
         st.markdown(
-            """
+            f"""
             <div class="side-brand">
-                <div class="side-brand-title">✚ Eurofins Lab AI</div>
+                <div class="side-brand-title">✚ {APP_NAME}</div>
                 <div class="side-brand-sub">Chemical Risk Assessment</div>
             </div>
             <div class="side-section">Workspace</div>
@@ -1331,9 +1333,9 @@ def main() -> None:
         page_settings()
 
     st.markdown(
-        """
+        f"""
         <div class="app-footer">
-            <span>Eurofins Lab AI · Chemical Risk Assessment · Documentation support only · Professional review required</span>
+            <span>{APP_NAME} · Chemical Risk Assessment · Documentation support only · Professional review required</span>
             <span class="app-credit"><span class="mark"></span>Created by <b>Tazeen Ameena</b> &amp; <b>Shehz</b></span>
         </div>
         """,
