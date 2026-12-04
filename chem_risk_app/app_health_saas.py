@@ -23,7 +23,8 @@ from dotenv import load_dotenv
 
 # Local modules
 from modules.document_reader import read_document
-from modules.extractor import extract_chemical_data, EXTRACTION_FIELDS
+from modules.extractor import extract_with_sources, EXTRACTION_FIELDS
+from modules.rag import load_knowledge_base, prepare_rag, rag_status
 from modules.llm import AIError, ai_configured, model_name
 from modules.risk_engine import generate_lab_risk_sections
 from modules.template_filler import fill_template, validate_template
@@ -731,6 +732,21 @@ def render_sidebar() -> str:
 
     return page
 
+def render_sources(field_key: str) -> None:
+    """Show the passages a field was taken from, and any grounding warning."""
+    cit = (st.session_state.get("citations") or {}).get(field_key)
+    if not cit:
+        return
+    if cit.get("note"):
+        st.caption(f"⚠️ {cit['note']}")
+    sources = cit.get("sources") or []
+    if sources:
+        with st.expander(f"Sources ({len(sources)})"):
+            for s in sources:
+                st.markdown(f"**[{s['label']}]** {s['location']}")
+                st.caption(s["text"][:700] + ("…" if len(s["text"]) > 700 else ""))
+
+
 def render_eurofins_review() -> None:
     """Editable view of every cell that goes into the Eurofins RA form."""
     import pandas as pd
@@ -868,6 +884,10 @@ def page_new_assessment() -> None:
         st.session_state.generated_doc = None
     if "eurofins_ra" not in st.session_state:
         st.session_state.eurofins_ra = None
+    if "citations" not in st.session_state:
+        st.session_state.citations = {}
+    if "rag" not in st.session_state:
+        st.session_state.rag = None
 
     st.markdown(
         """
@@ -977,7 +997,7 @@ def page_new_assessment() -> None:
                 "and keep generating risk assessments."
             )
         else:
-            with st.spinner("Reading documents and extracting chemical safety data with AI…"):
+            with st.spinner("Reading documents, retrieving the relevant passages and extracting safety data…"):
                 try:
                     # Concatenate text from all uploaded documents
                     combined_text_parts = []
@@ -986,14 +1006,18 @@ def page_new_assessment() -> None:
                         combined_text_parts.append(f"\n\n=== {f.name} ===\n\n{text}")
                     combined_text = "\n".join(combined_text_parts)
 
-                    # Run AI extraction
-                    extracted = extract_chemical_data(combined_text)
+                    # Retrieval: chunk + index the documents, fetch passages per field
+                    # and the laboratory's own SOPs / approved assessments
+                    rag = prepare_rag(combined_text, kb_index=load_knowledge_base())
+
+                    # Generation: the LLM fills each field from the cited passages only
+                    extracted, citations = extract_with_sources(rag, combined_text)
                     lab_sections = generate_lab_risk_sections(extracted)
 
                     # Build every cell of the Eurofins form
                     ra = None
                     if eurofins_mode:
-                        ra = build_eurofins_data(combined_text, extracted, lab_sections)
+                        ra = build_eurofins_data(combined_text, extracted, lab_sections, rag=rag)
                         ra.update(default_meta())
 
                     # Count the assessment only once the AI has succeeded
@@ -1011,12 +1035,22 @@ def page_new_assessment() -> None:
                             del st.session_state[k]
 
                     st.session_state.raw_text = combined_text
+                    st.session_state.rag = rag
+                    st.session_state.citations = citations
                     st.session_state.extracted_data = extracted
                     st.session_state.lab_sections = lab_sections
                     st.session_state.eurofins_ra = ra
                     st.session_state.generated_doc = None
 
-                    st.success(f"Extraction complete — {len(extracted)} fields processed.")
+                    flagged = sum(
+                        1 for c in citations.values()
+                        if c["status"] in ("unsupported", "partially_supported", "uncited")
+                    )
+                    st.success(
+                        f"Extraction complete — {len(extracted)} fields processed from "
+                        f"{len(rag.chunks)} retrieved passages."
+                        + (f" {flagged} field(s) flagged for checking." if flagged else "")
+                    )
                 except Exception as e:
                     st.error(f"Extraction failed: {e}")
     st.markdown("</div>", unsafe_allow_html=True)
@@ -1037,6 +1071,7 @@ def page_new_assessment() -> None:
                         st.session_state.raw_text,
                         st.session_state.extracted_data,
                         st.session_state.lab_sections,
+                        rag=st.session_state.get("rag"),
                     )
                     ra.update(default_meta())
                     st.session_state.eurofins_ra = ra
@@ -1077,6 +1112,7 @@ def page_new_assessment() -> None:
                         value=current_value,
                         key=f"field_{field_key}",
                     )
+                render_sources(field_key)
             st.session_state.extracted_data = updated
 
         with tab_lab:
@@ -1195,7 +1231,10 @@ def page_new_assessment() -> None:
                             product_name=merged.get("product_name", "Unnamed product"),
                             manufacturer=merged.get("manufacturer", "Unknown"),
                             risk_rating=merged.get("risk_rating", "N/A"),
-                            data_json=json.dumps(merged, ensure_ascii=False),
+                            data_json=json.dumps(
+                                {**merged, "sources": st.session_state.get("citations") or {}},
+                                ensure_ascii=False,
+                            ),
                             template_name=st.session_state.template_name or "template.docx",
                         )
                         st.success("Document generated successfully and saved to assessment history.")
@@ -1288,6 +1327,21 @@ def page_settings() -> None:
                 "an OpenAI API key is added to the app's secrets."
             )
         st.text(f"Current model: {model_name()}")
+
+    st.markdown("**Retrieval (RAG)**")
+    rs = rag_status()
+    st.text(f"Embeddings: {rs['embeddings']}")
+    if rs["embeddings_note"]:
+        st.caption(rs["embeddings_note"] + " — keyword (BM25) retrieval is used.")
+    st.text(f"Reranker: {rs['reranker']}")
+    if rs["reranker_note"]:
+        st.caption(rs["reranker_note"])
+    kb_files = rs["knowledge_base_files"]
+    st.text(f"Knowledge base: {len(kb_files)} document(s)")
+    if kb_files:
+        st.caption(", ".join(kb_files[:20]) + (" …" if len(kb_files) > 20 else ""))
+    else:
+        st.caption("Add SOPs and approved risk assessments to the knowledge_base folder.")
 
     st.markdown("---")
     st.markdown("**About this tool**")

@@ -11,6 +11,13 @@ langchain>=0.2.0
 langchain-openai>=0.1.0
 openai>=1.30.0
 
+# --- Retrieval (RAG) ---
+rank-bm25>=0.2.2           # BM25 keyword retrieval
+faiss-cpu>=1.8.0           # vector index for dense retrieval
+numpy>=1.26
+sentence-transformers>=3.0 # local BGE embeddings + cross-encoder reranker
+                           # (pulls in PyTorch; the Dockerfile installs the CPU build first)
+
 # --- Data handling ---
 pandas>=2.2.0
 
