@@ -15,8 +15,16 @@ WORKDIR /app
 
 # Install Python dependencies first (better Docker layer caching)
 COPY requirements.txt ./
+# CPU-only PyTorch first, so sentence-transformers does not pull the CUDA build.
 RUN pip install --no-cache-dir --upgrade pip \
+ && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir -r requirements.txt
+
+# Download the embedding and reranker models at build time so the first
+# assessment does not wait for them (cached in the image).
+ENV HF_HOME=/app/.cache/huggingface
+RUN python -c "from sentence_transformers import SentenceTransformer, CrossEncoder; \
+SentenceTransformer('BAAI/bge-base-en-v1.5'); CrossEncoder('BAAI/bge-reranker-base')"
 
 # Copy application code, then run as a non-root user
 COPY . .

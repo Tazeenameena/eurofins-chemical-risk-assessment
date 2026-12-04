@@ -14,7 +14,9 @@ Designed to support documentation workflows under **ISO 15189**, **COSHH**, **UK
 
 - 📄 Upload one or more manufacturer documents (PDF or DOCX)
 - 📋 Upload your laboratory's blank Word (.docx) risk assessment template
-- 🤖 AI extraction of 16 safety fields with strict no-hallucination behaviour
+- 🔎 Retrieval-augmented generation (RAG): hybrid BM25 + BGE/FAISS retrieval over SDS sections, with a cited source for every field
+- 🤖 AI extraction of 16 safety fields with strict no-hallucination behaviour and automatic grounding checks
+- 📚 Laboratory knowledge base (SOPs, approved assessments) used for lab-practice wording
 - 🔬 Auto-generated laboratory-specific risk sections (storage, spill, PPE, emergency, severity, likelihood, rating)
 - ✏ Editable review screen — full control before final output
 - 📥 Editable Word output with a structured AI-extracted-data appendix
@@ -32,7 +34,13 @@ chem_risk_app/
 ├── modules/
 │   ├── __init__.py
 │   ├── document_reader.py       # PDF / DOCX text extraction
-│   ├── extractor.py             # AI chemical-data extraction
+│   ├── extractor.py             # RAG extraction with citations + grounding checks
+│   ├── rag/                     # Retrieval-augmented generation
+│   │   ├── chunking.py          #   SDS-section-aware chunking (source, section, page)
+│   │   ├── embeddings.py        #   BGE embeddings + cross-encoder reranker
+│   │   ├── index.py             #   Hybrid BM25 + FAISS index, reciprocal rank fusion
+│   │   ├── knowledge_base.py    #   Indexes knowledge_base/ (SOPs, approved RAs)
+│   │   └── retriever.py         #   Per-field retrieval, labelled context for the LLM
 │   ├── llm.py                   # OpenAI calls (model, retries, error messages)
 │   ├── eurofins_template.py     # Fills the Eurofins HSF25 form cell by cell
 │   ├── risk_engine.py           # Laboratory risk section builder
@@ -41,6 +49,8 @@ chem_risk_app/
 ├── data/                        # SQLite database (created at runtime)
 ├── outputs/                     # Generated documents (created at runtime)
 ├── assets/                      # Sample template, etc.
+├── knowledge_base/              # SOPs, approved assessments, reference docs (RAG)
+├── tests/                       # pytest suite for the RAG pipeline
 ├── requirements.txt
 ├── .env.example                 # Copy to .env and configure
 ├── .gitignore
@@ -103,16 +113,39 @@ Then browse to <http://localhost:8501>.
 ### 1. Upload documents
 Upload one or more SDS / IFU / technical sheets. The app reads PDFs with PyMuPDF (falling back to pdfplumber) and DOCX files with python-docx, preserving both paragraph and table content.
 
-### 2. AI extraction
-The combined text is sent to the LLM with a strict prompt that:
+### 2. Retrieval (RAG)
+The documents are split at the 16 GHS SDS section headings and then into ~300-token
+chunks that keep their file name, section and page. Each chunk is indexed twice:
 
-- Returns a JSON object with the 16 required fields
-- Uses only information present in the source text
+- **BM25** keyword search — best for exact tokens such as `H319`, `P305+P351+P338`, `67-56-1`
+- **Dense search** — BGE embeddings (`BAAI/bge-base-en-v1.5`) in a FAISS index — best for paraphrased text
+
+For each of the 16 fields a field-specific query is run against both, the two rankings are
+merged with reciprocal rank fusion (k = 60), chunks from the SDS section where that field
+normally lives get a bonus, and the top candidates are reordered by a cross-encoder
+(`BAAI/bge-reranker-base`). The selected passages are labelled `[S1]`, `[S2]`, …
+
+Documents in `knowledge_base/` (SOPs, approved assessments) are retrieved the same way,
+labelled `[K1]`, `[K2]`, … and used **only** for laboratory-practice wording in the form —
+never for hazard data.
+
+### 3. AI extraction with citations
+The LLM receives the labelled passages and a strict prompt. It:
+
+- Returns a JSON object with the 16 required fields, each with the labels of the passages it used
+- Uses only information present in the passages
 - Writes `"Not specified in manufacturer document."` for any missing field — **never invents information**
+
+A grounding check then runs on the answer:
+
+- a value with no valid citation is removed and flagged on the review screen;
+- H-/P-/EUH-codes and CAS numbers that do not occur anywhere in the uploaded documents are removed and flagged.
+
+The review screen shows the cited passages (file · SDS section · page) under each field.
 
 There is no non-AI fallback: if the API key is missing, out of credit, or the model is unavailable, the app shows the reason and does not count the assessment against the user's free trial.
 
-### 3. Laboratory risk sections
+### 4. Laboratory risk sections
 The risk engine derives:
 
 - **Severity** — from the strongest H-statement (heuristic 1–5)
@@ -121,10 +154,10 @@ The risk engine derives:
 - **Residual risk** — boilerplate scaled to the rating
 - Composed text sections for Use, Storage, Waste, Spill, PPE and Emergency, blending manufacturer text with standard laboratory wording
 
-### 4. Review and edit
+### 5. Review and edit
 Every extracted field and every derived section is editable in the UI before the final document is generated. This is critical: AI output is a draft, not the final record.
 
-### 5. Template filling
+### 6. Template filling
 The filler supports four placeholder syntaxes inside your template:
 
 | Syntax | Example |
@@ -138,7 +171,7 @@ Matching is case-insensitive. Both body paragraphs, table cells, and headers/foo
 
 Regardless of whether placeholders are present, the app always appends a full **Appendix A — AI-extracted chemical safety data** containing every field and the assessment metadata, so the output is never incomplete.
 
-### 6. History
+### 7. History
 Every generated assessment is stored in `data/assessments.db` (SQLite). The history page lets you browse past records and view their full JSON snapshot.
 
 ---
@@ -172,6 +205,27 @@ This application is a **documentation support tool**. It does not:
 All generated documents must be reviewed, edited where necessary, and formally approved by a competent person (laboratory manager, quality manager, health and safety officer) before being placed in the laboratory QMS.
 
 The heuristic risk-score components use a conservative 5×5 matrix common in laboratory practice but are not a regulatory classification — they exist only to suggest starting values for human review.
+
+---
+
+## RAG configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RAG_EMBEDDINGS` | `local` | `local` (BGE on this machine), `openai` (text-embedding-3-small) or `none` (BM25 only) |
+| `RAG_EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | Any sentence-transformers model, e.g. `BAAI/bge-small-en-v1.5` for a smaller server |
+| `RAG_RERANK` | `1` | `0` turns the cross-encoder reranker off (faster on small CPUs) |
+| `RAG_RERANK_MODEL` | `BAAI/bge-reranker-base` | Cross-encoder used for reranking |
+
+The models download automatically on first use (about 1.5 GB together) and are baked into
+the Docker image at build time. If they cannot be loaded, retrieval falls back to BM25
+and the Settings page says why.
+
+Run the tests (no API key or model download needed):
+
+```bash
+python -m pytest tests -q
+```
 
 ---
 

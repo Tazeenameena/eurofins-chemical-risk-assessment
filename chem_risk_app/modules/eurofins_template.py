@@ -252,9 +252,19 @@ Residual = after the additional measures (same as initial if none are needed).
 Data already extracted from the documents (reviewed by the user):
 {extracted}
 
-Manufacturer document text:
+Manufacturer document passages (labelled [S1], [S2], ... and retrieved for this
+form; the source of truth for all hazard information):
 \"\"\"
 {text}
+\"\"\"
+
+Laboratory reference passages (labelled [K1], [K2], ...; SOPs and previously
+approved risk assessments from this laboratory). Use them ONLY to match the
+laboratory's established wording for handling, storage, waste, emergency
+arrangements, users exposed and duration of contact. NEVER take hazard
+statements, classifications or first-aid advice from them:
+\"\"\"
+{lab_refs}
 \"\"\"
 """
 
@@ -290,17 +300,26 @@ def _normalise(ai: Dict, base: Dict) -> Dict:
 
 
 def build_eurofins_data(document_text: str, extracted: Dict[str, str],
-                        lab_sections: Dict[str, str] | None = None) -> Dict:
+                        lab_sections: Dict[str, str] | None = None, rag=None) -> Dict:
     """Return the data for every cell of the Eurofins form, written by the AI.
+
+    rag: the RagContext from modules.rag.prepare_rag. When given, the AI sees the
+    retrieved manufacturer passages and the laboratory's own SOPs / approved
+    assessments from the knowledge base instead of the raw document text.
 
     Raises AIError if the AI is not configured or the request fails.
     """
     base = _base_data(document_text, extracted or {}, lab_sections or {})
+    if rag is not None and rag.context:
+        text, lab_refs = rag.context, (rag.kb_context or "None available.")
+    else:
+        text, lab_refs = (document_text or "")[:40000], "None available."
     ai = ask_json(
         "You complete laboratory chemical risk assessment forms. Return valid JSON only.",
         _PROMPT.format(
             extracted=json.dumps(extracted or {}, ensure_ascii=False, indent=1),
-            text=(document_text or "")[:40000],
+            text=text,
+            lab_refs=lab_refs,
         ),
     )
     return _normalise(ai, base)
